@@ -1,6 +1,6 @@
 module github.com/itzg/saml-auth-proxy
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/crewjam/saml v0.6.3
