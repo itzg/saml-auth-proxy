@@ -129,12 +129,13 @@ func Start(ctx context.Context, listener net.Listener, logger *zap.Logger, cfg *
 		return fmt.Errorf("failed to create proxy: %w", err)
 	}
 
+	mux := http.NewServeMux()
 	app := http.HandlerFunc(proxy.handler)
 	if cfg.AuthVerify {
 		if cfg.AuthVerifyRequireLogin {
-			http.Handle(cfg.AuthVerifyPath, authVerifyWithLogin(logger, proxy, middleware))
+			mux.Handle(cfg.AuthVerifyPath, authVerifyWithLogin(logger, proxy, middleware))
 		} else {
-			http.Handle(cfg.AuthVerifyPath, authVerify(middleware))
+			mux.Handle(cfg.AuthVerifyPath, authVerify(middleware))
 		}
 	}
 
@@ -164,10 +165,10 @@ func Start(ctx context.Context, listener net.Listener, logger *zap.Logger, cfg *
 		})
 	}
 
-	http.Handle("/saml/sign_in", http.HandlerFunc(middleware.HandleStartAuthFlow))
-	http.Handle("/saml/", middleware)
-	http.Handle("/_health", http.HandlerFunc(proxy.health))
-	http.Handle("/",
+	mux.Handle("/saml/sign_in", http.HandlerFunc(middleware.HandleStartAuthFlow))
+	mux.Handle("/saml/", middleware)
+	mux.Handle("/_health", http.HandlerFunc(proxy.health))
+	mux.Handle("/",
 		preHandleNonInteractive(
 			middleware.RequireAccount(
 				app,
@@ -178,7 +179,7 @@ func Start(ctx context.Context, listener net.Listener, logger *zap.Logger, cfg *
 		With(zap.String("backendUrl", cfg.BackendUrl)).
 		With(zap.String("binding", cfg.Bind)).
 		Info("Serving requests")
-	return http.Serve(listener, nil)
+	return http.Serve(listener, mux)
 }
 
 func isNonInteractiveRequest(r *http.Request) bool {
