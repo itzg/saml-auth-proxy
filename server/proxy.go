@@ -3,8 +3,10 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
@@ -22,6 +24,9 @@ const (
 	newTokenCacheExpiration      = 5 * time.Second
 	newTokenCacheCleanupInterval = 1 * time.Minute
 )
+
+// responseCopyBufferSize matches the buffer size used by io.Copy
+const responseCopyBufferSize = 32 * 1024
 
 const (
 	HeaderAuthorizedUsing = "X-Authorized-Using"
@@ -154,11 +159,66 @@ func (p *Proxy) handler(respOutWriter http.ResponseWriter, reqIn *http.Request) 
 	defer respIn.Body.Close()
 	copyHeaders(respOutWriter.Header(), respIn.Header)
 	respOutWriter.WriteHeader(respIn.StatusCode)
-	_, err = io.Copy(respOutWriter, respIn.Body)
+	err = copyResponseBody(respOutWriter, respIn)
 	if err != nil {
 		p.logger.
 			With(zap.Error(err)).
 			Error("failed to transfer backend response body")
+	}
+}
+
+// copyResponseBody copies the backend response body to the client. Responses of
+// known length are copied with io.Copy, so the HTTP server can batch writes
+// through its buffers. Streamed responses have no known length and are copied
+// chunk by chunk with a flush after every chunk, since otherwise small chunks
+// are held in the server's write buffer until enough data accumulates.
+func copyResponseBody(respOutWriter http.ResponseWriter, respIn *http.Response) error {
+	if respIn.ContentLength >= 0 && !isEventStream(respIn) {
+		_, err := io.Copy(respOutWriter, respIn.Body)
+		return err
+	}
+
+	return copyStreamingResponseBody(respOutWriter, respIn.Body)
+}
+
+// isEventStream reports whether the response is a server-sent event stream,
+// which should be forwarded incrementally even when its length is known.
+func isEventStream(respIn *http.Response) bool {
+	mediaType, _, err := mime.ParseMediaType(respIn.Header.Get("Content-Type"))
+	if err != nil {
+		return false
+	}
+	return mediaType == "text/event-stream"
+}
+
+// copyStreamingResponseBody copies the response body to the client and flushes
+// the response after every chunk so that each chunk is delivered immediately.
+func copyStreamingResponseBody(respOutWriter http.ResponseWriter, body io.Reader) error {
+	controller := http.NewResponseController(respOutWriter)
+	buf := make([]byte, responseCopyBufferSize)
+
+	for {
+		n, readErr := body.Read(buf)
+		if n > 0 {
+			nw, writeErr := respOutWriter.Write(buf[:n])
+			if writeErr != nil {
+				return writeErr
+			}
+			if nw != n {
+				return io.ErrShortWrite
+			}
+			// ignore ErrNotSupported so that writers which don't support
+			// flushing still work
+			if flushErr := controller.Flush(); flushErr != nil && !errors.Is(flushErr, http.ErrNotSupported) {
+				return flushErr
+			}
+		}
+		if readErr != nil {
+			if errors.Is(readErr, io.EOF) {
+				return nil
+			}
+			return readErr
+		}
 	}
 }
 
