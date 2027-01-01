@@ -6,7 +6,7 @@ require (
 	github.com/crewjam/saml v0.6.5
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/gorilla/websocket v1.5.3
-	github.com/itzg/go-flagsfiller v1.19.0
+	github.com/itzg/go-flagsfiller v1.21.0
 	github.com/itzg/zapconfigs v0.1.0
 	github.com/patrickmn/go-cache v2.1.0+incompatible
 	github.com/stretchr/testify v1.12.1
